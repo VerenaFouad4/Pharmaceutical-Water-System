@@ -1102,6 +1102,8 @@
           if (existingIdx !== -1) { database[existingIdx] = entry; } else { database.push(entry); }
 
           localStorage.setItem('water_system_logs', JSON.stringify(database));
+          window.saveLogToSupabase?.(entry);
+
           renderMasterLogTable();
           
           const statusCell = document.getElementById(`status-cell-${pointId}`);
@@ -1309,6 +1311,8 @@
 
           const existingIdx = database.findIndex(d => d.pointId === pt.id && d.date === date);
           if (existingIdx !== -1) { database[existingIdx] = entry; } else { database.push(entry); }
+          window.saveLogToSupabase?.(entry);
+
           savedCount++;
         }
       });
@@ -1603,4 +1607,69 @@
   const { data: { session } } = await supabase.auth.getSession();
   await syncGate(session);
   supabase.auth.onAuthStateChange((_event, nextSession) => syncGate(nextSession));
+  window.loadLogsFromSupabase = async function () {
+  try {
+    const rows = await window.supabaseRest(
+      'water_system_logs?select=*&order=test_date.desc'
+    );
+    database = (rows || []).map(r => ({
+      date: r.test_date,
+      day: r.day_name,
+      pointId: r.point_id,
+      location: r.location,
+      classification: r.classification,
+      loop: r.loop_name,
+      count: r.count ?? r.cfu_count ?? 0,
+      unit: r.unit,
+      alert: r.alert_limit,
+      action: r.action_limit,
+      status: r.status_text,
+      badgeClass: r.badge_class || '',
+      behavior: r.behavior_text,
+      organism: r.organism || '',
+      remarks: r.remarks || ''
+    }));
+    localStorage.setItem('water_system_logs', JSON.stringify(database));
+  } catch (err) {
+    console.warn('Supabase load failed, using localStorage fallback:', err);
+    try {
+      database = JSON.parse(localStorage.getItem('water_system_logs') || '[]');
+    } catch (_) {}
+  }
+  renderMasterLogTable();
+  renderDailyPoints();
+  loadPointHistory();
+};
+
+window.saveLogToSupabase = async function (entry) {
+  if (!window.supabaseRest) return;
+  const payload = {
+    test_date: entry.date,
+    day_name: entry.day,
+    point_id: entry.pointId,
+    location: entry.location,
+    classification: entry.classification,
+    loop_name: entry.loop,
+    count: entry.count,
+    unit: entry.unit,
+    alert_limit: entry.alert,
+    action_limit: entry.action,
+    status_text: entry.status,
+    badge_class: entry.badgeClass || '',
+    behavior_text: entry.behavior,
+    organism: entry.organism || '',
+    remarks: entry.remarks || ''
+  };
+
+  try {
+    await window.supabaseRest('water_system_logs?on_conflict=point_id,test_date', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+      body: JSON.stringify(payload)
+    });
+  } catch (err) {
+    console.warn('Supabase save failed (kept in localStorage):', err);
+  }
+};
+
 </script>
