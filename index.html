@@ -427,6 +427,19 @@
   </style>
 </head>
 <body>
+  <div id="auth-gate" style="position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,0.72);backdrop-filter:blur(4px);">
+  <div style="background:#fff;color:#0f172a;width:min(92vw,380px);padding:24px;border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,0.25);font-family:inherit;">
+    <h3 style="margin:0 0 8px;">Team Access</h3>
+    <p id="auth-msg" style="margin:0 0 14px;font-size:13px;color:#475569;">Sign in or create an account to sync logs.</p>
+    <input id="auth-email" type="email" placeholder="Email" style="width:100%;padding:10px;margin-bottom:10px;border:1px solid #cbd5e1;border-radius:8px;box-sizing:border-box;">
+    <input id="auth-password" type="password" placeholder="Password (min 6 chars)" style="width:100%;padding:10px;margin-bottom:14px;border:1px solid #cbd5e1;border-radius:8px;box-sizing:border-box;">
+    <div style="display:flex;gap:8px;">
+      <button id="btn-login" type="button" style="flex:1;padding:10px;border:0;border-radius:8px;background:#0f172a;color:#fff;cursor:pointer;">Log in</button>
+      <button id="btn-signup" type="button" style="flex:1;padding:10px;border:1px solid #0f172a;border-radius:8px;background:#fff;color:#0f172a;cursor:pointer;">Sign up</button>
+    </div>
+  </div>
+</div>
+
 
   <!-- App Header -->
   <header>
@@ -1521,3 +1534,73 @@
     }
   </script>
 </body>
+<script type="module">
+  import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+  const SUPABASE_URL = 'https://yabdkqufeytxaxvvruqr.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_jMfrBckT7zzRiZVH_RzTjg_c35UyUvD';
+  const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+  const gate = document.getElementById('auth-gate');
+  const msg = document.getElementById('auth-msg');
+  const emailEl = document.getElementById('auth-email');
+  const passEl = document.getElementById('auth-password');
+
+  async function syncGate(session) {
+    if (session) {
+      gate.style.display = 'none';
+      if (typeof window.loadLogsFromSupabase === 'function') {
+        await window.loadLogsFromSupabase(session.access_token);
+      }
+    } else {
+      gate.style.display = 'flex';
+    }
+  }
+
+  document.getElementById('btn-login').addEventListener('click', async () => {
+    msg.textContent = 'Signing in...';
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: emailEl.value.trim(),
+      password: passEl.value
+    });
+    msg.textContent = error ? error.message : 'Signed in.';
+    if (data?.session) syncGate(data.session);
+  });
+
+  document.getElementById('btn-signup').addEventListener('click', async () => {
+    msg.textContent = 'Creating account...';
+    const { data, error } = await supabase.auth.signUp({
+      email: emailEl.value.trim(),
+      password: passEl.value
+    });
+    if (error) {
+      msg.textContent = error.message;
+    } else if (data?.session) {
+      syncGate(data.session);
+    } else {
+      msg.textContent = 'Account created. Check your email (and Spam) to confirm, then log in.';
+    }
+  });
+
+  window.supabaseRest = async function(path, options = {}) {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) throw new Error('Not authenticated');
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+      ...options,
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${session.access_token}`,
+        'Content-Type': 'application/json',
+        ...(options.headers || {})
+      }
+    });
+    if (!res.ok) throw new Error(await res.text());
+    return res.status === 204 ? null : res.json();
+  };
+
+  window.supabaseSignOut = () => supabase.auth.signOut();
+
+  const { data: { session } } = await supabase.auth.getSession();
+  await syncGate(session);
+  supabase.auth.onAuthStateChange((_event, nextSession) => syncGate(nextSession));
+</script>
